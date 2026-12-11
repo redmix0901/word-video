@@ -1,7 +1,7 @@
 // Names used in the sheet, and small helpers with no side effects.
 var WORDS_SHEET = 'Words';
 var SETTINGS_SHEET = 'Settings';
-var HEADERS = ['Từ', 'Hán Việt', 'Cách đọc', 'Nghĩa', 'Caption', 'Duyệt', 'Trạng thái', 'Video', 'Gửi nháp'];
+var HEADERS = ['Từ', 'Hán Việt', 'Cách đọc', 'Nghĩa', 'Caption', 'Duyệt', 'Làm ngay', 'Trạng thái', 'Video', 'Gửi nháp'];
 var WAITING = 'Chờ duyệt';
 var APPROVED = 'Duyệt';
 var SKIPPED = 'Bỏ';

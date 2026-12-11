@@ -30,6 +30,7 @@ function table_() {
   });
   return {
     sheet: sheet,
+    column: function (name) { return columns[name]; },
     get: function (row, name) { return sheet.getRange(row, columns[name]).getDisplayValue().trim(); },
     set: function (row, name, value) { sheet.getRange(row, columns[name]).setValue(value); },
     // The address behind a cell: a "▶ Xem" link, or a bare URL from an older version.
@@ -62,6 +63,7 @@ function fillRow_(table, row) {
 /** Fills the row, makes the video if there is none, and sends it to TikTok when send is true. */
 function processRow_(table, row, send) {
   table.set(row, 'Trạng thái', 'Đang làm…');
+  SpreadsheetApp.flush();
   fillRow_(table, row);
 
   var blob;
@@ -264,18 +266,21 @@ function setupSheets() {
     words.setFrozenRows(1);
   }
   var header = words.getRange(1, 1, 1, words.getLastColumn()).getDisplayValues()[0];
-  if (header.indexOf('Duyệt') < 0) {
-    // A sheet made before approval existed: add the column after Caption.
-    var after = header.indexOf('Caption') + 1 || words.getLastColumn();
+  // Columns that older sheets do not have yet, each added after its neighbour.
+  [['Duyệt', 'Caption'], [ACTION_COLUMN, 'Duyệt']].forEach(function (pair) {
+    if (header.indexOf(pair[0]) >= 0) return;
+    var after = header.indexOf(pair[1]) + 1 || words.getLastColumn();
     words.insertColumnAfter(after);
-    words.getRange(1, after + 1).setValue('Duyệt').setFontWeight('bold');
-    header.splice(after, 0, 'Duyệt');
-  }
-  var choices = SpreadsheetApp.newDataValidation()
-    .requireValueInList([WAITING, APPROVED, SKIPPED], true)
-    .setAllowInvalid(false)
-    .build();
-  words.getRange(2, header.indexOf('Duyệt') + 1, words.getMaxRows() - 1, 1).setDataValidation(choices);
+    words.getRange(1, after + 1).setValue(pair[0]).setFontWeight('bold');
+    header.splice(after, 0, pair[0]);
+  });
+  [['Duyệt', [WAITING, APPROVED, SKIPPED]], [ACTION_COLUMN, ACTIONS]].forEach(function (pair) {
+    var choices = SpreadsheetApp.newDataValidation()
+      .requireValueInList(pair[1], true)
+      .setAllowInvalid(false)
+      .build();
+    words.getRange(2, header.indexOf(pair[0]) + 1, words.getMaxRows() - 1, 1).setDataValidation(choices);
+  });
   var settings = book.getSheetByName(SETTINGS_SHEET) || book.insertSheet(SETTINGS_SHEET);
   if (settings.getLastRow() === 0) {
     settings.getRange(1, 1, 1, 2).setValues([['Tên', 'Giá trị']]).setFontWeight('bold');
@@ -297,6 +302,7 @@ function setupSheets() {
   });
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty(MONTH_PROPERTY)) props.setProperty(MONTH_PROPERTY, monthKey_(new Date()));
+  enableRowActions_();
 }
 
 function enterKeys() {

@@ -2,7 +2,7 @@
 var HEADER_COLOR = '#2f5d62';
 var COLUMN_WIDTHS = {
   'Từ': 120, 'Hán Việt': 140, 'Cách đọc': 140, 'Nghĩa': 220, 'Caption': 340,
-  'Duyệt': 130, 'Trạng thái': 190, 'Video': 80, 'Gửi nháp': 110,
+  'Duyệt': 130, 'Làm ngay': 150, 'Trạng thái': 190, 'Video': 80, 'Gửi nháp': 110,
 };
 
 function styleHeader_(sheet, columns) {
@@ -24,7 +24,7 @@ function styleWords_(sheet) {
     if (COLUMN_WIDTHS[name]) sheet.setColumnWidth(i + 1, COLUMN_WIDTHS[name]);
   });
   column('Từ').setFontSize(16).setFontWeight('bold').setHorizontalAlignment('center');
-  ['Hán Việt', 'Cách đọc', 'Duyệt', 'Video', 'Gửi nháp'].forEach(function (name) {
+  ['Hán Việt', 'Cách đọc', 'Duyệt', 'Làm ngay', 'Video', 'Gửi nháp'].forEach(function (name) {
     column(name).setHorizontalAlignment('center');
   });
   ['Nghĩa', 'Caption', 'Trạng thái'].forEach(function (name) { column(name).setWrap(true); });

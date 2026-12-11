@@ -42,7 +42,7 @@ Kiểm tra: mở `https://video.tenmien.com/health`, thấy `{"ok":true}`.
 ## 2. Cài vào Google Sheet
 
 1. Tạo một Google Sheet mới → **Tiện ích mở rộng → Apps Script**.
-2. Tạo 6 file `Code`, `Logic`, `Month`, `Services`, `Style`, `Tiktok`, dán nội dung các file `.gs` trong `sheet/` vào. Xoá code mẫu.
+2. Tạo 7 file `Actions`, `Code`, `Logic`, `Month`, `Services`, `Style`, `Tiktok`, dán nội dung các file `.gs` trong `sheet/` vào. Xoá code mẫu.
 3. Trong **Cài đặt dự án**, đặt múi giờ `Asia/Ho_Chi_Minh`.
 4. Lưu, tải lại sheet. Menu **Video** hiện ra (lần đầu bấm sẽ hỏi cấp quyền).
 5. **Video → Tạo các tab**. Bản cũ nâng cấp cũng chạy mục này để thêm cột và cài đặt mới.
@@ -79,6 +79,8 @@ Chỉ từ có cột `Duyệt` là **Duyệt** mới được làm video.
 2. Xem lại chữ, chọn **Duyệt** hoặc **Bỏ**.
 3. **Video → Bật lịch hằng ngày** (chỉ cần một lần). Giờ chạy và số video mỗi ngày chỉnh trong `Settings`, đổi giờ thì bật lại lịch.
 4. Mở TikTok trên điện thoại, vào thông báo hộp thư, mở nháp, dán caption từ cột `Caption`, bấm Đăng.
+
+**Làm ngay một dòng:** chọn ở cột `Làm ngay`: **Tạo video** (lưu vào Drive để xem trước), **Gửi TikTok** (đẩy vào nháp) hoặc **Điền thông tin**. Hai việc đầu cần dòng đã `Duyệt`. Dùng được cả trên app Google Sheets ở điện thoại.
 
 **Làm lại một video:** sửa chữ, xoá ô `Video` và `Gửi nháp` của dòng đó.
 

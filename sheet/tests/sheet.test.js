@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const HEADERS = ['Từ', 'Hán Việt', 'Cách đọc', 'Nghĩa', 'Caption', 'Duyệt', 'Trạng thái', 'Video', 'Gửi nháp'];
+const HEADERS = ['Từ', 'Hán Việt', 'Cách đọc', 'Nghĩa', 'Caption', 'Duyệt', 'Làm ngay', 'Trạng thái', 'Video', 'Gửi nháp'];
 
 function fakeSheet(name, rows) {
   const data = rows;
@@ -337,4 +337,66 @@ test('new words do not repeat words from archived months', () => {
   });
   t.context.runDaily();
   assert.deepStrictEqual(t.column('Words'), ['新']);
+});
+
+/** Picks an action in the "Làm ngay" cell of a row, as the edit trigger sees it. */
+function choose(t, row, action, { column = HEADERS.indexOf('Làm ngay') + 1, sheet = 'Words', rows = 1 } = {}) {
+  t.rows[row - 1][HEADERS.indexOf('Làm ngay')] = action;
+  t.context.onActionEdit({ range: {
+    getSheet: () => ({ getName: () => sheet }),
+    getRow: () => row, getColumn: () => column, getNumRows: () => rows, getNumColumns: () => 1,
+  } });
+}
+
+test('choosing create video makes it for that row only, without sending', () => {
+  const t = setup([{ 'Từ': '一' }, { 'Từ': '命' }]);
+  choose(t, 3, '▶ Tạo video');
+  assert.ok(t.cell(3, 'Video'));
+  assert.strictEqual(t.cell(3, 'Trạng thái'), 'Đã tạo video');
+  assert.strictEqual(t.cell(3, 'Làm ngay'), '');
+  assert.strictEqual(t.cell(2, 'Video'), '');
+  assert.strictEqual(t.count('tiktok'), 0);
+});
+
+test('choosing send makes the video and sends it', () => {
+  const t = setup([{ 'Từ': '命' }]);
+  choose(t, 2, '📤 Gửi TikTok');
+  assert.ok(t.cell(2, 'Gửi nháp'));
+  assert.strictEqual(t.cell(2, 'Trạng thái'), 'Đã gửi nháp');
+  assert.strictEqual(t.cell(2, 'Làm ngay'), '');
+});
+
+test('a sent word is not sent twice', () => {
+  const t = setup([{ 'Từ': '命', 'Gửi nháp': 'hôm qua' }]);
+  choose(t, 2, '📤 Gửi TikTok');
+  assert.match(t.cell(2, 'Trạng thái'), /^Lỗi: Đã gửi nháp rồi/);
+  assert.strictEqual(t.calls.length, 0);
+});
+
+test('video and send need approval, filling does not', () => {
+  const t = setup([{ 'Từ': '命', 'Duyệt': 'Chờ duyệt' }]);
+  for (const action of ['▶ Tạo video', '📤 Gửi TikTok']) {
+    choose(t, 2, action);
+    assert.match(t.cell(2, 'Trạng thái'), /chưa "Duyệt"/);
+    assert.strictEqual(t.cell(2, 'Làm ngay'), '');
+  }
+  assert.strictEqual(t.calls.length, 0);
+  choose(t, 2, '✏️ Điền thông tin');
+  assert.strictEqual(t.cell(2, 'Nghĩa'), 'Mạng sống');
+  assert.strictEqual(t.cell(2, 'Trạng thái'), 'Đã điền, xem lại');
+});
+
+test('other edits, other tabs and pasted blocks do nothing', () => {
+  const t = setup([{ 'Từ': '命' }]);
+  choose(t, 2, '▶ Tạo video', { column: 1 });
+  choose(t, 2, '▶ Tạo video', { sheet: 'Words 2000-01' });
+  choose(t, 2, '▶ Tạo video', { rows: 3 });
+  assert.strictEqual(t.calls.length, 0);
+});
+
+test('a row picked while another run is busy says so and can be picked again', () => {
+  const t = setup([{ 'Từ': '命' }], { locked: true });
+  choose(t, 2, '▶ Tạo video');
+  assert.match(t.cell(2, 'Trạng thái'), /lượt khác/);
+  assert.strictEqual(t.cell(2, 'Làm ngay'), '');
 });
