@@ -42,7 +42,7 @@ Kiểm tra: mở `https://video.tenmien.com/health`, thấy `{"ok":true}`.
 ## 2. Cài vào Google Sheet
 
 1. Tạo một Google Sheet mới → **Tiện ích mở rộng → Apps Script**.
-2. Tạo 4 file `Code`, `Logic`, `Services`, `Tiktok`, dán nội dung 4 file `.gs` trong `sheet/` vào. Xoá code mẫu.
+2. Tạo 6 file `Code`, `Logic`, `Month`, `Services`, `Style`, `Tiktok`, dán nội dung các file `.gs` trong `sheet/` vào. Xoá code mẫu.
 3. Trong **Cài đặt dự án**, đặt múi giờ `Asia/Ho_Chi_Minh`.
 4. Lưu, tải lại sheet. Menu **Video** hiện ra (lần đầu bấm sẽ hỏi cấp quyền).
 5. **Video → Tạo các tab**. Bản cũ nâng cấp cũng chạy mục này để thêm cột và cài đặt mới.
@@ -81,6 +81,8 @@ Chỉ từ có cột `Duyệt` là **Duyệt** mới được làm video.
 4. Mở TikTok trên điện thoại, vào thông báo hộp thư, mở nháp, dán caption từ cột `Caption`, bấm Đăng.
 
 **Làm lại một video:** sửa chữ, xoá ô `Video` và `Gửi nháp` của dòng đó.
+
+**Sang tháng mới:** lần chạy lịch đầu tiên của tháng đổi tab `Words` thành `Words 2026-12` (ví dụ) và tạo tab `Words` mới. Từ chưa gửi được chuyển sang tab mới; từ đã gửi và đã `Bỏ` ở lại tab cũ. AI không đề xuất lại từ của các tháng trước.
 
 ## Chạy test
 

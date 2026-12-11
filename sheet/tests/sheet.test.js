@@ -7,21 +7,36 @@ const vm = require('node:vm');
 
 const HEADERS = ['Từ', 'Hán Việt', 'Cách đọc', 'Nghĩa', 'Caption', 'Duyệt', 'Trạng thái', 'Video', 'Gửi nháp'];
 
-function fakeSheet(rows) {
+function fakeSheet(name, rows) {
   const data = rows;
-  const range = (r, c, nr = 1, nc = 1) => ({
-    getDisplayValue: () => String((data[r - 1] || [])[c - 1] ?? ''),
-    getDisplayValues: () => Array.from({ length: nr }, (_, i) =>
-      Array.from({ length: nc }, (_, j) => String((data[r - 1 + i] || [])[c - 1 + j] ?? ''))),
-    setValue: (v) => {
-      while (data.length < r) data.push(data[0].map(() => ''));
-      data[r - 1][c - 1] = v;
-    },
-  });
-  return {
-    data, getRange: range, getLastRow: () => data.length, getLastColumn: () => data[0].length,
-    getMaxRows: () => 1000, insertRowsAfter: () => {},
+  // A cell holds plain text, or {text, link} for a rich text link.
+  const text = (v) => String((v && typeof v === 'object' && 'link' in v ? v.text : v) ?? '');
+  const at = (r, c) => (data[r - 1] || [])[c - 1];
+  const put = (r, c, v) => {
+    while (data.length < r) data.push(data[0].map(() => ''));
+    data[r - 1][c - 1] = v;
   };
+  const range = (r, c, nr = 1, nc = 1) => ({
+    getDisplayValue: () => text(at(r, c)),
+    getDisplayValues: () => Array.from({ length: nr }, (_, i) =>
+      Array.from({ length: nc }, (_, j) => text(at(r + i, c + j)))),
+    setValue: (v) => put(r, c, v),
+    getRichTextValue: () => ({ getLinkUrl: () => (typeof at(r, c) === 'object' ? at(r, c).link : null) }),
+    setRichTextValue: (v) => put(r, c, v),
+  });
+  const sheet = {
+    name, data, getRange: range, getLastRow: () => data.length, getLastColumn: () => data[0].length,
+    getMaxRows: () => 1000, insertRowsAfter: () => {},
+    getName: () => sheet.name,
+    setName: (n) => { sheet.name = n; return sheet; },
+    deleteRow: (r) => { data.splice(r - 1, 1); },
+    copyTo: (book) => {
+      const copy = fakeSheet(`Copy of ${sheet.name}`, data.map((row) => row.slice()));
+      book.sheets.push(copy);
+      return copy;
+    },
+  };
+  return sheet;
 }
 
 function response(code, body, blob) {
@@ -38,19 +53,32 @@ function fakeBlob(name) {
 
 /** rows: list of objects keyed by header, approved unless 'Duyệt' says otherwise.
  *  options.fail(url, payload) may return a response to override. newWords is what the AI suggests. */
-function setup(rows, { settings = {}, fail, locked = false, newWords = [], selected } = {}) {
-  const words = fakeSheet([HEADERS.slice(),
+function setup(rows, { settings = {}, fail, locked = false, newWords = [], selected, month, archive } = {}) {
+  const words = fakeSheet('Words', [HEADERS.slice(),
     ...rows.map((r) => HEADERS.map((h) => ({ 'Duyệt': 'Duyệt', ...r })[h] ?? ''))]);
   const allSettings = {
     'API URL': 'https://api.test/', 'Voice ID': 'v1', 'Số video mỗi ngày': '1', 'Số từ chờ duyệt': '0', ...settings,
   };
   const toasts = [];
-  const settingsSheet = fakeSheet([['Tên', 'Giá trị'], ...Object.entries(allSettings)]);
+  const settingsSheet = fakeSheet('Settings', [['Tên', 'Giá trị'], ...Object.entries(allSettings)]);
   const props = {
     ELEVEN_API_KEY: 'e', OPENAI_API_KEY: 'o', API_TOKEN: 't',
     TIKTOK_CLIENT_KEY: 'ck', TIKTOK_CLIENT_SECRET: 'cs',
     TIKTOK_ACCESS: 'at', TIKTOK_ACCESS_EXPIRES: String(Date.now() + 3600e3), TIKTOK_REFRESH: 'rt',
+    ...(month ? { WORDS_MONTH: month } : {}),
   };
+  const book = { sheets: [words, settingsSheet] };
+  if (archive) {
+    book.sheets.push(fakeSheet('Words 2000-01',
+      [HEADERS.slice(), ...archive.map((word) => HEADERS.map((h) => (h === 'Từ' ? word : '')))]));
+  }
+  Object.assign(book, {
+    getSheetByName: (n) => book.sheets.find((sheet) => sheet.name === n) ?? null,
+    getSheets: () => book.sheets,
+    toast: (message) => toasts.push(message),
+    setActiveSheet: () => {},
+    moveActiveSheet: () => {},
+  });
   const calls = [];
   const files = {};
   const folder = {
@@ -64,10 +92,16 @@ function setup(rows, { settings = {}, fail, locked = false, newWords = [], selec
   const context = {
     console,
     SpreadsheetApp: {
-      getActive: () => ({
-        getSheetByName: (n) => (n === 'Words' ? words : settingsSheet),
-        toast: (message) => toasts.push(message),
-      }),
+      getActive: () => book,
+      newRichTextValue: () => {
+        const value = {};
+        const builder = {
+          setText: (t) => { value.text = t; return builder; },
+          setLinkUrl: (u) => { value.link = u; return builder; },
+          build: () => value,
+        };
+        return builder;
+      },
       getActiveRange: () => ({
         getSheet: () => ({ getName: () => 'Words' }),
         getRow: () => selected[0],
@@ -114,9 +148,10 @@ function setup(rows, { settings = {}, fail, locked = false, newWords = [], selec
   for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.gs'))) {
     vm.runInContext(fs.readFileSync(path.join(dir, file), 'utf8'), context, { filename: file });
   }
-  const cell = (row, header) => words.data[row - 1][HEADERS.indexOf(header)];
+  const cell = (row, header) => book.getSheetByName('Words').data[row - 1][HEADERS.indexOf(header)];
+  const column = (name) => book.getSheetByName(name).data.slice(1).map((r) => r[0]);
   const count = (part) => calls.filter((c) => c.url.includes(part)).length;
-  return { context, cell, count, calls, toasts, rows: words.data };
+  return { context, cell, column, count, calls, toasts, props, book, rows: words.data };
 }
 
 test('daily limit is kept between 1 and 5', () => {
@@ -140,7 +175,8 @@ test('daily run fills, renders and sends the first unsent word only', () => {
   const t = setup([{ 'Từ': '本', 'Gửi nháp': 'hôm qua' }, { 'Từ': '命' }, { 'Từ': '山' }]);
   t.context.runDaily();
   assert.strictEqual(t.cell(3, 'Hán Việt'), 'Mệnh');
-  assert.match(t.cell(3, 'Video'), /drive\.google\.com/);
+  assert.strictEqual(t.cell(3, 'Video').text, '▶ Xem');
+  assert.match(t.cell(3, 'Video').link, /drive\.google\.com/);
   assert.ok(t.cell(3, 'Gửi nháp'));
   assert.strictEqual(t.cell(3, 'Trạng thái'), 'Đã gửi nháp');
   assert.strictEqual(t.cell(4, 'Video'), '');
@@ -260,4 +296,45 @@ test('a failed word search still sends approved words, then reports the error', 
     { settings: { 'Số từ chờ duyệt': '5' }, fail });
   assert.throws(() => t.context.runDaily(), /no credits/);
   assert.ok(t.cell(2, 'Gửi nháp'));
+});
+
+const monthRows = [
+  { 'Từ': '送', 'Gửi nháp': 'x' },
+  { 'Từ': '捨', 'Duyệt': 'Bỏ' },
+  { 'Từ': '待', 'Duyệt': 'Chờ duyệt' },
+  { 'Từ': '命' },
+];
+
+test('a new month archives the sheet and carries unsent words over', () => {
+  const t = setup(monthRows, { month: '2000-01', settings: { 'Số video mỗi ngày': '1' } });
+  t.context.runDaily();
+  assert.deepStrictEqual(t.column('Words 2000-01'), ['送', '捨']);
+  assert.deepStrictEqual(t.column('Words'), ['待', '命']);
+  assert.ok(t.cell(3, 'Gửi nháp'));
+  assert.match(t.props.WORDS_MONTH, /^20\d\d-\d\d$/);
+  assert.notStrictEqual(t.props.WORDS_MONTH, '2000-01');
+});
+
+test('the sheet is left alone within the same month and on first use', () => {
+  const t = setup(monthRows);
+  t.context.runDaily();
+  assert.strictEqual(t.book.sheets.length, 2);
+  assert.ok(t.props.WORDS_MONTH);
+  t.context.runDaily();
+  assert.strictEqual(t.book.sheets.length, 2);
+});
+
+test('an archive name already taken gets a number', () => {
+  const t = setup(monthRows, { month: '2000-01', archive: ['古'] });
+  t.context.runDaily();
+  assert.deepStrictEqual(t.column('Words 2000-01'), ['古']);
+  assert.deepStrictEqual(t.column('Words 2000-01 (2)'), ['送', '捨']);
+});
+
+test('new words do not repeat words from archived months', () => {
+  const t = setup([], {
+    archive: ['古'], settings: { 'Số từ chờ duyệt': '2' }, newWords: [suggestion('古'), suggestion('新')],
+  });
+  t.context.runDaily();
+  assert.deepStrictEqual(t.column('Words'), ['新']);
 });

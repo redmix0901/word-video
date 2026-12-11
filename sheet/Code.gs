@@ -32,6 +32,16 @@ function table_() {
     sheet: sheet,
     get: function (row, name) { return sheet.getRange(row, columns[name]).getDisplayValue().trim(); },
     set: function (row, name, value) { sheet.getRange(row, columns[name]).setValue(value); },
+    // The address behind a cell: a "▶ Xem" link, or a bare URL from an older version.
+    link: function (row, name) {
+      var cell = sheet.getRange(row, columns[name]);
+      var rich = cell.getRichTextValue();
+      return (rich && rich.getLinkUrl()) || cell.getDisplayValue().trim();
+    },
+    setLink: function (row, name, url) {
+      sheet.getRange(row, columns[name])
+        .setRichTextValue(SpreadsheetApp.newRichTextValue().setText('▶ Xem').setLinkUrl(url).build());
+    },
   };
 }
 
@@ -55,7 +65,7 @@ function processRow_(table, row, send) {
   fillRow_(table, row);
 
   var blob;
-  var link = table.get(row, 'Video');
+  var link = table.link(row, 'Video');
   if (!link) {
     blob = createVideo_({
       word: table.get(row, 'Từ'),
@@ -63,7 +73,7 @@ function processRow_(table, row, send) {
       reading: table.get(row, 'Cách đọc'),
       meaning: table.get(row, 'Nghĩa'),
     });
-    table.set(row, 'Video', videoFolder_().createFile(blob).getUrl());
+    table.setLink(row, 'Video', videoFolder_().createFile(blob).getUrl());
     SpreadsheetApp.flush();
   }
 
@@ -135,7 +145,7 @@ function findWords_(table) {
     var need = target - waiting.length;
     if (need <= 0) return 0;
 
-    var existing = rows.map(function (row) { return table.get(row, 'Từ'); });
+    var existing = allWords_();
     var found = askNewWords_(settings_()['Chủ đề từ mới'], need, existing);
     var added = 0;
     var next = table.sheet.getLastRow() + 1;
@@ -170,6 +180,7 @@ function findWordsNow() {
 
 /** The time trigger calls this, so it must not touch the UI. */
 function runDaily() {
+  rollMonth_();
   var table = table_();
   var searchError = null;
   try {
@@ -276,6 +287,16 @@ function setupSheets() {
   });
   var missing = DEFAULT_SETTINGS.filter(function (pair) { return names.indexOf(pair[0]) < 0; });
   if (missing.length) settings.getRange(settings.getLastRow() + 1, 1, missing.length, 2).setValues(missing);
+
+  styleWords_(words);
+  styleSettings_(settings);
+  var table = table_();
+  wordRows_(table).forEach(function (row) {
+    var video = table.get(row, 'Video');
+    if (/^https?:/.test(video)) table.setLink(row, 'Video', video);
+  });
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty(MONTH_PROPERTY)) props.setProperty(MONTH_PROPERTY, monthKey_(new Date()));
 }
 
 function enterKeys() {
