@@ -1,0 +1,9 @@
+services:
+  api:
+    build: ./api
+    restart: unless-stopped
+    environment:
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
+    ports:
+      # Only reachable from the server itself; the HTTPS proxy forwards to it.
+      - "127.0.0.1:${PORT:-8000}:8000"
