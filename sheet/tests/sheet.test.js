@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const HEADERS = ['Từ', 'Hán Việt', 'Cách đọc', 'Nghĩa', 'Caption', 'Trạng thái', 'Video', 'Gửi nháp'];
+const HEADERS = ['Từ', 'Hán Việt', 'Cách đọc', 'Nghĩa', 'Caption', 'Duyệt', 'Trạng thái', 'Video', 'Gửi nháp'];
 
 function fakeSheet(rows) {
   const data = rows;
@@ -13,9 +13,15 @@ function fakeSheet(rows) {
     getDisplayValue: () => String((data[r - 1] || [])[c - 1] ?? ''),
     getDisplayValues: () => Array.from({ length: nr }, (_, i) =>
       Array.from({ length: nc }, (_, j) => String((data[r - 1 + i] || [])[c - 1 + j] ?? ''))),
-    setValue: (v) => { data[r - 1][c - 1] = v; },
+    setValue: (v) => {
+      while (data.length < r) data.push(data[0].map(() => ''));
+      data[r - 1][c - 1] = v;
+    },
   });
-  return { data, getRange: range, getLastRow: () => data.length, getLastColumn: () => data[0].length };
+  return {
+    data, getRange: range, getLastRow: () => data.length, getLastColumn: () => data[0].length,
+    getMaxRows: () => 1000, insertRowsAfter: () => {},
+  };
 }
 
 function response(code, body, blob) {
@@ -30,10 +36,15 @@ function fakeBlob(name) {
   return { name, setName(n) { this.name = n; return this; }, getBytes: () => [1, 2, 3] };
 }
 
-/** rows: list of objects keyed by header. options.fail(url, payload) may return a response to override. */
-function setup(rows, { settings = {}, fail, locked = false } = {}) {
-  const words = fakeSheet([HEADERS.slice(), ...rows.map((r) => HEADERS.map((h) => r[h] ?? ''))]);
-  const allSettings = { 'API URL': 'https://api.test/', 'Voice ID': 'v1', 'Số video mỗi ngày': '1', ...settings };
+/** rows: list of objects keyed by header, approved unless 'Duyệt' says otherwise.
+ *  options.fail(url, payload) may return a response to override. newWords is what the AI suggests. */
+function setup(rows, { settings = {}, fail, locked = false, newWords = [], selected } = {}) {
+  const words = fakeSheet([HEADERS.slice(),
+    ...rows.map((r) => HEADERS.map((h) => ({ 'Duyệt': 'Duyệt', ...r })[h] ?? ''))]);
+  const allSettings = {
+    'API URL': 'https://api.test/', 'Voice ID': 'v1', 'Số video mỗi ngày': '1', 'Số từ chờ duyệt': '0', ...settings,
+  };
+  const toasts = [];
   const settingsSheet = fakeSheet([['Tên', 'Giá trị'], ...Object.entries(allSettings)]);
   const props = {
     ELEVEN_API_KEY: 'e', OPENAI_API_KEY: 'o', API_TOKEN: 't',
@@ -53,7 +64,15 @@ function setup(rows, { settings = {}, fail, locked = false } = {}) {
   const context = {
     console,
     SpreadsheetApp: {
-      getActive: () => ({ getSheetByName: (n) => (n === 'Words' ? words : settingsSheet) }),
+      getActive: () => ({
+        getSheetByName: (n) => (n === 'Words' ? words : settingsSheet),
+        toast: (message) => toasts.push(message),
+      }),
+      getActiveRange: () => ({
+        getSheet: () => ({ getName: () => 'Words' }),
+        getRow: () => selected[0],
+        getLastRow: () => selected[1],
+      }),
       flush: () => {},
     },
     PropertiesService: {
@@ -74,6 +93,9 @@ function setup(rows, { settings = {}, fail, locked = false } = {}) {
         calls.push({ url, options });
         const override = fail && fail(url, options);
         if (override) return override;
+        if (url.includes('openai.com') && JSON.parse(options.payload).messages[0].content.includes('"words"')) {
+          return response(200, { choices: [{ message: { content: JSON.stringify({ words: newWords }) } }] });
+        }
         if (url.includes('openai.com')) {
           return response(200, { choices: [{ message: { content: JSON.stringify(
             { han_viet: 'Mệnh', reading: 'いのち', meaning: 'Mạng sống', caption: '=cap' }) } }] });
@@ -94,7 +116,7 @@ function setup(rows, { settings = {}, fail, locked = false } = {}) {
   }
   const cell = (row, header) => words.data[row - 1][HEADERS.indexOf(header)];
   const count = (part) => calls.filter((c) => c.url.includes(part)).length;
-  return { context, cell, count, calls };
+  return { context, cell, count, calls, toasts, rows: words.data };
 }
 
 test('daily limit is kept between 1 and 5', () => {
@@ -180,4 +202,62 @@ test('an expired TikTok token is refreshed', () => {
   t.context.runDaily();
   const init = t.calls.find((c) => c.url.includes('/inbox/video/init/'));
   assert.strictEqual(init.options.headers.Authorization, 'Bearer new');
+});
+
+const suggestion = (word) => ({ word, han_viet: 'H', reading: 'r', meaning: 'nghĩa', caption: 'c' });
+
+test('daily run only uses approved words', () => {
+  const t = setup([
+    { 'Từ': '一', 'Duyệt': '' }, { 'Từ': '二', 'Duyệt': 'Chờ duyệt' }, { 'Từ': '三', 'Duyệt': 'Bỏ' },
+    { 'Từ': '命' },
+  ], { settings: { 'Số video mỗi ngày': '5' } });
+  t.context.runDaily();
+  assert.strictEqual(t.count('/videos'), 1);
+  assert.ok(t.cell(5, 'Gửi nháp'));
+  for (const row of [2, 3, 4]) assert.strictEqual(t.cell(row, 'Trạng thái'), '');
+});
+
+test('nothing is spent when no word is approved', () => {
+  const t = setup([{ 'Từ': '命', 'Duyệt': 'Chờ duyệt' }]);
+  t.context.runDaily();
+  assert.strictEqual(t.calls.length, 0);
+});
+
+test('create video skips selected rows that are not approved', () => {
+  const t = setup([{ 'Từ': '一', 'Duyệt': '' }, { 'Từ': '命' }], { selected: [2, 3] });
+  t.context.createSelected();
+  assert.strictEqual(t.cell(2, 'Video'), '');
+  assert.ok(t.cell(3, 'Video'));
+  assert.match(t.toasts.at(-1), /1 dòng chưa duyệt/);
+});
+
+test('new words top up the waiting list without repeats', () => {
+  const t = setup(
+    [{ 'Từ': '命', 'Duyệt': 'Bỏ' }, { 'Từ': '山', 'Duyệt': 'Chờ duyệt' }],
+    { settings: { 'Số từ chờ duyệt': '3' },
+      newWords: [suggestion('命'), suggestion('川'), suggestion('川'), { word: '空' },
+        { ...suggestion('=1+1') }, suggestion('海'), suggestion('森')] },
+  );
+  t.context.runDaily();
+  assert.deepStrictEqual(t.rows.slice(3).map((r) => r[0]), ['川', "'=1+1"]);
+  assert.strictEqual(t.cell(4, 'Duyệt'), 'Chờ duyệt');
+  assert.strictEqual(t.cell(4, 'Nghĩa'), 'nghĩa');
+  const prompt = JSON.parse(t.calls[0].options.payload).messages[0].content;
+  assert.match(prompt, /JLPT N3/);
+  assert.match(prompt, /命、山/);
+  assert.strictEqual(t.count('/videos'), 0);
+});
+
+test('AI is not asked when enough words are waiting', () => {
+  const t = setup([{ 'Từ': '山', 'Duyệt': '' }], { settings: { 'Số từ chờ duyệt': '1' } });
+  t.context.runDaily();
+  assert.strictEqual(t.calls.length, 0);
+});
+
+test('a failed word search still sends approved words, then reports the error', () => {
+  const fail = (url) => (url.includes('openai.com') ? response(429, { error: { message: 'no credits' } }) : null);
+  const t = setup([{ 'Từ': '命', 'Hán Việt': 'M', 'Cách đọc': 'i', 'Nghĩa': 'n', 'Caption': 'c' }],
+    { settings: { 'Số từ chờ duyệt': '5' }, fail });
+  assert.throws(() => t.context.runDaily(), /no credits/);
+  assert.ok(t.cell(2, 'Gửi nháp'));
 });

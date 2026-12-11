@@ -45,7 +45,7 @@ Kiểm tra: mở `https://video.tenmien.com/health`, thấy `{"ok":true}`.
 2. Tạo 4 file `Code`, `Logic`, `Services`, `Tiktok`, dán nội dung 4 file `.gs` trong `sheet/` vào. Xoá code mẫu.
 3. Trong **Cài đặt dự án**, đặt múi giờ `Asia/Ho_Chi_Minh`.
 4. Lưu, tải lại sheet. Menu **Video** hiện ra (lần đầu bấm sẽ hỏi cấp quyền).
-5. **Video → Tạo các tab**.
+5. **Video → Tạo các tab**. Bản cũ nâng cấp cũng chạy mục này để thêm cột và cài đặt mới.
 6. Tab `Settings`:
 
 | Tên | Điền gì |
@@ -58,7 +58,7 @@ Kiểm tra: mở `https://video.tenmien.com/health`, thấy `{"ok":true}`.
 
 7. **Video → Nhập key**: `API_TOKEN` (giống trong `.env`), key ElevenLabs, key OpenAI. Hai key TikTok để sau cũng được.
 
-Thử: gõ `命` vào cột `Từ`, chọn dòng đó → **Video → Tạo video**.
+Thử: gõ `命` vào cột `Từ`, chọn **Duyệt**, chọn dòng đó → **Video → Tạo video**.
 
 ## 3. Nối TikTok
 
@@ -73,8 +73,10 @@ Tên các mục trên trang TikTok có thể đã đổi.
 
 ## 4. Dùng hằng ngày
 
-1. Dán từ mới vào cột `Từ`.
-2. (Nên làm) chọn các dòng → **Video → Điền thông tin**, xem lại chữ.
+Chỉ từ có cột `Duyệt` là **Duyệt** mới được làm video.
+
+1. AI tự thêm từ mới mỗi lần lịch chạy (hoặc bấm **Video → Tìm từ mới**). Chủ đề và số từ chờ sẵn chỉnh trong `Settings`. Cũng có thể tự dán từ vào cột `Từ` rồi bấm **Điền thông tin**.
+2. Xem lại chữ, chọn **Duyệt** hoặc **Bỏ**.
 3. **Video → Bật lịch hằng ngày** (chỉ cần một lần). Giờ chạy và số video mỗi ngày chỉnh trong `Settings`, đổi giờ thì bật lại lịch.
 4. Mở TikTok trên điện thoại, vào thông báo hộp thư, mở nháp, dán caption từ cột `Caption`, bấm Đăng.
 

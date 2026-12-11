@@ -29,8 +29,8 @@ function parseJson_(text) {
   }
 }
 
-/** Returns {han_viet, reading, meaning, caption} for a word. */
-function askAi_(word) {
+/** Sends one prompt to OpenAI and returns the JSON it answers with (or null if it is not JSON). */
+function openAiJson_(prompt) {
   var response = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', {
     method: 'post',
     contentType: 'application/json',
@@ -38,7 +38,7 @@ function askAi_(word) {
     payload: JSON.stringify({
       model: settings_()['Model AI'],
       response_format: { type: 'json_object' },
-      messages: [{ role: 'user', content: aiPrompt_(word) }],
+      messages: [{ role: 'user', content: prompt }],
     }),
     muteHttpExceptions: true,
   });
@@ -47,9 +47,21 @@ function askAi_(word) {
     var reason = body && body.error ? body.error.message : response.getContentText().slice(0, 200);
     throw new Error('OpenAI ' + response.getResponseCode() + ': ' + reason);
   }
-  var answer = parseJson_(body.choices[0].message.content);
+  return parseJson_(body.choices[0].message.content);
+}
+
+/** Returns {han_viet, reading, meaning, caption} for a word. */
+function askAi_(word) {
+  var answer = openAiJson_(aiPrompt_(word));
   if (!answer || !answer.meaning) throw new Error('OpenAI trả lời sai định dạng.');
   return answer;
+}
+
+/** Returns a list of {word, han_viet, reading, meaning, caption}. */
+function askNewWords_(topic, count, existing) {
+  var answer = openAiJson_(newWordsPrompt_(topic, count, existing));
+  if (!answer || !Array.isArray(answer.words)) throw new Error('OpenAI trả lời sai định dạng.');
+  return answer.words;
 }
 
 function driveBase64_(link) {

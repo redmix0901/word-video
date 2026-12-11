@@ -4,6 +4,7 @@ var MAX_FAILURES = 5;
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Video')
+    .addItem('Tìm từ mới', 'findWordsNow')
     .addItem('Điền thông tin (dòng đang chọn)', 'fillSelected')
     .addItem('Tạo video (dòng đang chọn)', 'createSelected')
     .addItem('Chạy lịch ngay', 'runDailyNow')
@@ -115,10 +116,76 @@ function wordRows_(table) {
   return rows;
 }
 
+function isApproved_(table, row) {
+  return table.get(row, 'Duyệt') === APPROVED;
+}
+
+/** Adds AI-suggested words, marked as waiting, until enough are waiting. Returns how many were added. */
+function findWords_(table) {
+  var target = waitingTarget_(settings_()['Số từ chờ duyệt']);
+  if (!target) return 0;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return 0;
+  try {
+    var rows = wordRows_(table);
+    var waiting = rows.filter(function (row) {
+      var state = table.get(row, 'Duyệt');
+      return state !== APPROVED && state !== SKIPPED && !table.get(row, 'Gửi nháp');
+    });
+    var need = target - waiting.length;
+    if (need <= 0) return 0;
+
+    var existing = rows.map(function (row) { return table.get(row, 'Từ'); });
+    var found = askNewWords_(settings_()['Chủ đề từ mới'], need, existing);
+    var added = 0;
+    var next = table.sheet.getLastRow() + 1;
+    for (var i = 0; i < found.length && added < need; i++) {
+      var item = found[i] || {};
+      var word = String(item.word || '').trim();
+      if (!word || word.length > 40 || !item.meaning || existing.indexOf(word) >= 0) continue;
+      existing.push(word);
+      if (next > table.sheet.getMaxRows()) table.sheet.insertRowsAfter(table.sheet.getMaxRows(), 50);
+      table.set(next, 'Từ', safeCell_(word));
+      table.set(next, 'Hán Việt', safeCell_(item.han_viet));
+      table.set(next, 'Cách đọc', safeCell_(item.reading));
+      table.set(next, 'Nghĩa', safeCell_(item.meaning));
+      table.set(next, 'Caption', safeCell_(item.caption));
+      table.set(next, 'Duyệt', WAITING);
+      next++;
+      added++;
+    }
+    SpreadsheetApp.flush();
+    return added;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function findWordsNow() {
+  var added = findWords_(table_());
+  SpreadsheetApp.getActive().toast(added
+    ? 'Đã thêm ' + added + ' từ. Xem lại rồi chọn "Duyệt".'
+    : 'Không thêm từ nào: đã đủ từ chờ duyệt, hoặc đang có một lượt khác chạy.');
+}
+
 /** The time trigger calls this, so it must not touch the UI. */
 function runDaily() {
   var table = table_();
-  var waiting = wordRows_(table).filter(function (row) { return !table.get(row, 'Gửi nháp'); });
+  var searchError = null;
+  try {
+    findWords_(table);
+  } catch (error) {
+    searchError = error; // approved words must still go out
+  }
+  var result = sendApproved_(table);
+  if (searchError) throw new Error('Tìm từ mới lỗi: ' + searchError.message);
+  return result;
+}
+
+function sendApproved_(table) {
+  var waiting = wordRows_(table).filter(function (row) {
+    return isApproved_(table, row) && !table.get(row, 'Gửi nháp');
+  });
   if (!waiting.length) return { done: 0, failed: 0, busy: false };
   // Check the TikTok login first, so a broken login does not cost AI and voice credits.
   tiktokAccessToken_();
@@ -151,7 +218,13 @@ function fillSelected() {
 
 function createSelected() {
   var table = table_();
-  report_(eachRow_(table, selectedRows_(table), Infinity, function (row) { processRow_(table, row, false); }));
+  var selected = selectedRows_(table);
+  var approved = selected.filter(function (row) { return isApproved_(table, row); });
+  var result = eachRow_(table, approved, Infinity, function (row) { processRow_(table, row, false); });
+  var skipped = selected.length - approved.length;
+  if (!skipped) return report_(result);
+  SpreadsheetApp.getActive().toast('Xong ' + result.done + ' dòng, lỗi ' + result.failed +
+    ' dòng. Bỏ qua ' + skipped + ' dòng chưa duyệt.');
 }
 
 function runDailyNow() {
@@ -179,12 +252,30 @@ function setupSheets() {
     words.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold');
     words.setFrozenRows(1);
   }
+  var header = words.getRange(1, 1, 1, words.getLastColumn()).getDisplayValues()[0];
+  if (header.indexOf('Duyệt') < 0) {
+    // A sheet made before approval existed: add the column after Caption.
+    var after = header.indexOf('Caption') + 1 || words.getLastColumn();
+    words.insertColumnAfter(after);
+    words.getRange(1, after + 1).setValue('Duyệt').setFontWeight('bold');
+    header.splice(after, 0, 'Duyệt');
+  }
+  var choices = SpreadsheetApp.newDataValidation()
+    .requireValueInList([WAITING, APPROVED, SKIPPED], true)
+    .setAllowInvalid(false)
+    .build();
+  words.getRange(2, header.indexOf('Duyệt') + 1, words.getMaxRows() - 1, 1).setDataValidation(choices);
   var settings = book.getSheetByName(SETTINGS_SHEET) || book.insertSheet(SETTINGS_SHEET);
   if (settings.getLastRow() === 0) {
     settings.getRange(1, 1, 1, 2).setValues([['Tên', 'Giá trị']]).setFontWeight('bold');
     settings.getRange(2, 1, DEFAULT_SETTINGS.length, 2).setValues(DEFAULT_SETTINGS);
     settings.setColumnWidth(1, 220).setColumnWidth(2, 420);
   }
+  var names = settings.getRange(1, 1, settings.getLastRow(), 1).getDisplayValues().map(function (row) {
+    return row[0].trim();
+  });
+  var missing = DEFAULT_SETTINGS.filter(function (pair) { return names.indexOf(pair[0]) < 0; });
+  if (missing.length) settings.getRange(settings.getLastRow() + 1, 1, missing.length, 2).setValues(missing);
 }
 
 function enterKeys() {
